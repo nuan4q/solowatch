@@ -166,14 +166,21 @@ jobs:
       - name: Build for simulator
         run: |
           set -o pipefail
+          # ВАЖНО: для watchOS-симулятора бандл должен быть подписан (ad-hoc),
+          # иначе simctl install падает с IXUserPresentableErrorDomain code=1.
+          # Для симулятора ad-hoc подпись не требует ни team, ни профайла.
           xcodebuild build \
             -project "$PROJECT" \
             -scheme "$SCHEME" \
             -configuration Debug \
             -destination "platform=watchOS Simulator,id=${{ steps.sim.outputs.udid }}" \
             -derivedDataPath build_sim \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="-" \
+            CODE_SIGNING_REQUIRED=YES \
+            CODE_SIGNING_ALLOWED=YES \
+            CODE_SIGN_STYLE=Manual \
+            DEVELOPMENT_TEAM="" \
+            PROVISIONING_PROFILE_SPECIFIER="" \
             | tee build_sim.log | grep -E "error:|BUILD SUCCEEDED|BUILD FAILED" -A 2 || true
           grep -q "BUILD SUCCEEDED" build_sim.log || (grep -n -E "error:" build_sim.log | head -n 60; exit 1)
 
