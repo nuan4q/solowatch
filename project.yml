@@ -1,0 +1,53 @@
+name: SoloWatch
+options:
+  bundleIdPrefix: ru.thenck4
+  deploymentTarget:
+    watchOS: "11.0"
+  xcodeVersion: "26.0"
+  generateEmptyDirectories: true
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: minimal
+    TARGETED_DEVICE_FAMILY: "4"
+    ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+    ENABLE_USER_SCRIPT_SANDBOXING: "YES"
+
+targets:
+  SoloWatch:
+    # watchOS-only app: plain application product type on the watchOS SDK,
+    # no iOS companion, no embedded iOS app.
+    type: application
+    platform: watchOS
+    sources:
+      - path: Sources
+      - path: Assets.xcassets
+    info:
+      path: Sources/Info.plist
+      properties:
+        CFBundleDisplayName: Solo
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        WKApplication: true
+        WKWatchOnly: true
+        WKRunsIndependentlyOfCompanionApp: true
+        ITSAppUsesNonExemptEncryption: false
+    settings:
+      base:
+        PRODUCT_NAME: SoloWatch
+        PRODUCT_BUNDLE_IDENTIFIER: ru.thenck4.solowatch
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "1"
+        WATCHOS_DEPLOYMENT_TARGET: "11.0"
+        CODE_SIGNING_ALLOWED: "NO"
+        CODE_SIGNING_REQUIRED: "NO"
+        CODE_SIGN_IDENTITY: ""
+        DEVELOPMENT_TEAM: ""
+
+schemes:
+  SoloWatch:
+    build:
+      targets:
+        SoloWatch: all

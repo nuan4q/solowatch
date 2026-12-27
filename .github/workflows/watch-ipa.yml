@@ -1,0 +1,200 @@
+name: WatchOS-only build
+
+# Builds the watchOS-only app (no iOS companion at all):
+#   solowatch-watchonly.ipa  — Payload/SoloWatch.app (the ONLY app in the archive)
+#   SoloWatch.app.zip        — raw unsigned watchOS bundle
+# Plus a best-effort screenshot from the watchOS simulator.
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: "Runner label"
+        required: false
+        default: "macos-26-intel"
+      configuration:
+        description: "Build configuration"
+        required: false
+        default: "Release"
+
+env:
+  PROJECT: SoloWatch.xcodeproj
+  SCHEME: SoloWatch
+  CONFIGURATION: ${{ inputs.configuration || 'Release' }}
+
+jobs:
+  watch-app:
+    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select newest Xcode 26
+        run: |
+          ls -d /Applications/Xcode*.app || true
+          XCODE26=$(ls -d /Applications/Xcode_26*.app /Applications/Xcode-26*.app 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -z "$XCODE26" ]; then XCODE26=/Applications/Xcode.app; fi
+          echo "Selecting $XCODE26"
+          sudo xcode-select -s "$XCODE26/Contents/Developer"
+          xcodebuild -version
+          xcrun --sdk watchos --show-sdk-version
+
+      - name: Install XcodeGen
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            curl -fsSL "https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip" -o /tmp/xcodegen.zip
+            unzip -q -o /tmp/xcodegen.zip -d /tmp/xcodegen-dist
+            sudo mkdir -p /usr/local/bin /usr/local/share
+            sudo cp -f /tmp/xcodegen-dist/xcodegen/bin/xcodegen /usr/local/bin/xcodegen
+            sudo cp -Rf /tmp/xcodegen-dist/xcodegen/share/xcodegen /usr/local/share/xcodegen
+            sudo chmod +x /usr/local/bin/xcodegen
+          fi
+          xcodegen --version
+
+      - name: Generate Xcode project
+        run: |
+          xcodegen generate
+          xcodebuild -list -project "$PROJECT"
+
+      - name: Build unsigned watch app
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project "$PROJECT" \
+            -scheme "$SCHEME" \
+            -configuration "$CONFIGURATION" \
+            -destination 'generic/platform=watchOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            EXPANDED_CODE_SIGN_IDENTITY="" \
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            | tee build.log \
+            | grep -E "error:|warning: [^ ]*: .*app.?icon|BUILD SUCCEEDED|BUILD FAILED|The following build commands failed" -A 2 || true
+          grep -q "BUILD SUCCEEDED" build.log || (echo "=== ERRORS ===" && grep -n -E "error:" build.log | head -n 120 && exit 1)
+
+      - name: Package watch-only IPA
+        run: |
+          set -euo pipefail
+          APP=$(find build/Build/Products -maxdepth 3 -type d -name "*.app" -path "*watchos*" | head -n 1)
+          if [ -z "$APP" ]; then echo "no watch .app produced"; find build/Build/Products -maxdepth 3 -type d | head -n 30; exit 1; fi
+          echo "App bundle: $APP"
+
+          rm -rf out && mkdir -p out/Payload
+          cp -R "$APP" out/Payload/
+          (cd out && zip -qry ../solowatch-watchonly.ipa Payload)
+          (cd "$(dirname "$APP")" && zip -qry "$GITHUB_WORKSPACE/SoloWatch.app.zip" "$(basename "$APP")")
+          ls -lh solowatch-watchonly.ipa SoloWatch.app.zip
+
+          echo "=== app bundle contents (должно быть ровно одно приложение) ==="
+          find out/Payload -maxdepth 2 -type d
+          echo "=== Info.plist ==="
+          for key in CFBundleIdentifier CFBundleShortVersionString MinimumOSVersion WKApplication WKWatchOnly WKRunsIndependentlyOfCompanionApp WKCompanionAppBundleIdentifier UIDeviceFamily; do
+            printf '%-36s' "$key"
+            /usr/libexec/PlistBuddy -c "Print :$key" "$APP/Info.plist" 2>/dev/null || echo "(нет ключа)"
+          done
+
+      - name: Upload watch-only artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: solowatch-watchonly
+          path: |
+            solowatch-watchonly.ipa
+            SoloWatch.app.zip
+          retention-days: 30
+
+  simulator-shot:
+    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
+    timeout-minutes: 40
+    continue-on-error: true
+    needs: [watch-app]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select newest Xcode 26
+        run: |
+          XCODE26=$(ls -d /Applications/Xcode_26*.app /Applications/Xcode-26*.app 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -z "$XCODE26" ]; then XCODE26=/Applications/Xcode.app; fi
+          sudo xcode-select -s "$XCODE26/Contents/Developer"
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            curl -fsSL "https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip" -o /tmp/xcodegen.zip
+            unzip -q -o /tmp/xcodegen.zip -d /tmp/xcodegen-dist
+            sudo cp -f /tmp/xcodegen-dist/xcodegen/bin/xcodegen /usr/local/bin/xcodegen
+            sudo chmod +x /usr/local/bin/xcodegen
+          fi
+          xcodegen generate
+
+      - name: Pick watchOS simulator
+        id: sim
+        run: |
+          xcrun simctl list devices available --json > /tmp/devices.json
+          python3 - <<'PY' > /tmp/sim.txt
+          import json
+          data = json.load(open('/tmp/devices.json'))
+          found = []
+          for runtime, devices in sorted(data.get('devices', {}).items(), reverse=True):
+              if 'watchOS' not in runtime:
+                  continue
+              for d in devices:
+                  if d.get('isAvailable'):
+                      found.append((runtime, d['name'], d['udid']))
+          if not found:
+              print('NONE')
+          else:
+              runtime, name, udid = found[0]
+              print(f'{udid}|{name}|{runtime}')
+          PY
+          cat /tmp/sim.txt
+          if grep -q NONE /tmp/sim.txt; then echo "no watchOS simulator"; exit 1; fi
+          echo "udid=$(cut -d'|' -f1 /tmp/sim.txt)" >> "$GITHUB_OUTPUT"
+          echo "name=$(cut -d'|' -f2 /tmp/sim.txt)" >> "$GITHUB_OUTPUT"
+
+      - name: Boot simulator
+        run: |
+          UDID="${{ steps.sim.outputs.udid }}"
+          echo "Booting ${{ steps.sim.outputs.name }} ($UDID)"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b || true
+          xcrun simctl list devices | grep -i watch || true
+
+      - name: Build for simulator
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project "$PROJECT" \
+            -scheme "$SCHEME" \
+            -configuration Debug \
+            -destination "platform=watchOS Simulator,id=${{ steps.sim.outputs.udid }}" \
+            -derivedDataPath build_sim \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            | tee build_sim.log | grep -E "error:|BUILD SUCCEEDED|BUILD FAILED" -A 2 || true
+          grep -q "BUILD SUCCEEDED" build_sim.log || (grep -n -E "error:" build_sim.log | head -n 60; exit 1)
+
+      - name: Install, launch and screenshot
+        run: |
+          UDID="${{ steps.sim.outputs.udid }}"
+          APP=$(find build_sim/Build/Products -maxdepth 3 -type d -name "*.app" | head -n 1)
+          echo "Installing $APP"
+          xcrun simctl install "$UDID" "$APP"
+          xcrun simctl launch "$UDID" ru.thenck4.solowatch || true
+          sleep 12
+          xcrun simctl io "$UDID" screenshot watch-sim.png
+          ls -lh watch-sim.png
+          xcrun simctl terminate "$UDID" ru.thenck4.solowatch || true
+          echo "--- installed app ---"
+          xcrun simctl listapps "$UDID" | grep -B2 -A6 -i solowatch | head -n 30 || true
+
+      - name: Upload screenshot
+        uses: actions/upload-artifact@v4
+        with:
+          name: solowatch-simulator-shot
+          path: watch-sim.png
+          if-no-files-found: warn
+          retention-days: 14
