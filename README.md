@@ -9,7 +9,7 @@
 | Платформа | watchOS (SDK `watchos`), устройство Apple Watch (`TARGETED_DEVICE_FAMILY = 4`) |
 | Минимальная версия | watchOS 11.0 |
 | Компаньон | отсутствует (`WKCompanionAppBundleIdentifier` в Info.plist не задан) |
-| Флаги Info.plist | `WKApplication = true`, `WKWatchOnly = true`, `WKRunsIndependentlyOfCompanionApp = true` |
+| Флаги Info.plist | `WKApplication = true`, `WKWatchOnly = true` (⚠️ вместе с `WKWatchOnly` **нельзя** задавать `WKRunsIndependentlyOfCompanionApp` — установка падает с `IXUserPresentableErrorDomain`) |
 | Подпись | выключена (`CODE_SIGNING_ALLOWED=NO`) — CI собирает неподписанный артефакт |
 
 ## Что внутри

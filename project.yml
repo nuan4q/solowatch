@@ -30,9 +30,11 @@ targets:
         CFBundleDisplayName: Solo
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        # watchOS-only: WKWatchOnly только; WKRunsIndependentlyOfCompanionApp
+        # задавать нельзя — система считает комбинацию неоднозначной и
+        # отказывается устанавливать приложение (IXUserPresentableErrorDomain).
         WKApplication: true
         WKWatchOnly: true
-        WKRunsIndependentlyOfCompanionApp: true
         ITSAppUsesNonExemptEncryption: false
     settings:
       base:
